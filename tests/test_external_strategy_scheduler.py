@@ -17,10 +17,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class FakeSchedulerClient:
-    def __init__(self, comments_by_issue=None):
+    def __init__(self, comments_by_issue=None, digest="a"*64):
         self.comments_by_issue = comments_by_issue or {}
+        self.digest = digest
+        self.sessions = []
         self.dispatches = []
         self.posts = []
+
+    def official_signal_hash(self, session):
+        self.sessions.append(session)
+        return self.digest
 
     def list_issue_comments(self, issue_number, notification_date):
         return list(self.comments_by_issue.get(issue_number, []))
@@ -56,7 +62,7 @@ def test_ensure_dispatches_only_a_strategy_without_its_daily_notification():
     notification_date = date(2026, 8, 29)
     official = next(item for item in STRATEGIES if item.key == "official")
     client = FakeSchedulerClient(
-        {official.issue_number: [{"body": f"{notification_marker(official, notification_date)}VALIDATED -->"}]}
+        {official.issue_number: [{"user": {"login": "github-actions[bot]"}, "body": f"{notification_marker(official, notification_date)}VALIDATED:2026-08-28:{'a'*64} -->"}]}
     )
 
     results = run_external_strategy_watchdog(
@@ -80,6 +86,27 @@ def test_ensure_dispatches_only_a_strategy_without_its_daily_notification():
         }
     ]
     assert client.posts == []
+
+
+@pytest.mark.parametrize(("session","status","author","digest","received"), [
+    ("2026-12-01","VALIDATED","github-actions[bot]","a"*64,False),
+    ("2026-12-02","SOURCE_FAILED","github-actions[bot]","a"*64,False),
+    ("2026-12-02","VALIDATED","github-actions[bot]","b"*64,False),
+    ("2026-12-02","VALIDATED","github-actions[bot]",None,False),
+    ("2026-12-02","VALIDATED","other","a"*64,False),
+    ("2026-12-02","NO_NEW_SESSION","github-actions[bot]","a"*64,True),
+    ("2026-12-02","VALIDATED","github-actions[bot]","a"*64,True),
+])
+def test_december_watchdog_checks_closed_session_and_stored_hash(session,status,author,digest,received):
+    marker = f"<!-- meta-strategy-notification:2026-12-03:{status}:{session}:{'a'*64} -->"
+    client = FakeSchedulerClient({127: [{"body": marker, "user": {"login": author}}]}, digest)
+    official, _ = run_external_strategy_watchdog(
+        client=client, mode="ensure", repository="PJS-creator/krstock-fear-greed", target_ref="main",
+        recipient="PJS-creator", notification_date=date(2026,12,3),
+    )
+    assert client.sessions == [date(2026,12,2)]
+    assert official["received"] is received
+    assert official["dispatched"] is not received
 
 
 def test_watchdog_redispatches_and_posts_one_direct_github_alert():

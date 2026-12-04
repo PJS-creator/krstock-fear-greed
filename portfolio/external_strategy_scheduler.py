@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from dataclasses import dataclass
 from datetime import date, datetime, time
 import json
@@ -9,6 +10,8 @@ from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
+from portfolio.meta_strategy_artifacts import signal_hash
+from portfolio.meta_strategy_calendar import XNYSCalendar
 
 KST = ZoneInfo("Asia/Seoul")
 
@@ -44,6 +47,9 @@ STRATEGIES = (
 
 
 class SchedulerClient(Protocol):
+    def official_signal_hash(self, session: date) -> str | None:
+        ...
+
     def list_issue_comments(self, issue_number: int, notification_date: date) -> list[Mapping[str, object]]:
         ...
 
@@ -117,6 +123,8 @@ class GitHubSchedulerClient:
                 raw = response.read()
                 response_headers = dict(response.headers.items())
         except HTTPError as exc:
+            if exc.code == 404 and method == "GET" and path_or_url.startswith("/contents/signals/history/"):
+                return None, {}
             detail = exc.read().decode("utf-8", errors="replace")[:500]
             raise RuntimeError(f"GitHub API {exc.code} for {url}: {detail}") from exc
         if not raw:
@@ -135,6 +143,18 @@ class GitHubSchedulerClient:
             comments.extend(item for item in payload if isinstance(item, Mapping))
             next_url = _next_link(headers.get("Link"))
         return comments
+
+    def official_signal_hash(self, session: date) -> str | None:
+        file, _ = self._request("GET", f"/contents/signals/history/{session}.json?ref=meta-strategy-data")
+        if file is None:
+            return None
+        if not isinstance(file, dict) or file.get("encoding") != "base64":
+            raise RuntimeError("Unexpected dated signal response")
+        signal = json.loads(base64.b64decode(file["content"]))
+        if not isinstance(signal, dict) or signal.get("decision_session") != session.isoformat() or signal.get("status") != "VALIDATED":
+            return None
+        digest = signal_hash(signal)
+        return digest if signal.get("signal_hash") == digest else None
 
     def dispatch_workflow(self, workflow: str, *, ref: str, run_slot: str) -> None:
         workflow_id = quote(workflow, safe="")
@@ -183,13 +203,31 @@ def run_external_strategy_watchdog(
 ) -> list[dict[str, object]]:
     if mode not in {"ensure", "watchdog"}:
         raise ValueError(f"Unsupported watchdog mode: {mode}")
-    effective_date = notification_date or kst_date()
+    now = datetime.now(KST)
+    if notification_date is not None:
+        slot_time = time(7, 50) if mode == "ensure" else time(8, 20)
+        now = datetime.combine(notification_date, slot_time, tzinfo=KST)
+    effective_date = now.date()
+    expected = XNYSCalendar().latest_completed_session(now)
     run_slot = "external-0750-kst" if mode == "ensure" else "external-watchdog-0820-kst"
     results: list[dict[str, object]] = []
 
     for strategy in STRATEGIES:
         comments = client.list_issue_comments(strategy.issue_number, effective_date)
-        received = _includes_marker(comments, notification_marker(strategy, effective_date))
+        prefix = notification_marker(strategy, effective_date)
+        if strategy.key == "official":
+            digest = client.official_signal_hash(expected)
+            valid = {
+                f"{prefix}{status}:{expected}:{digest} -->"
+                for status in ("VALIDATED", "NO_NEW_SESSION") if digest
+            }
+            received = any(
+                (comment.get("user") or {}).get("login") == "github-actions[bot]"
+                and str(comment.get("body") or "").partition("\n")[0].strip() in valid
+                for comment in comments
+            )
+        else:
+            received = _includes_marker(comments, prefix)
         alert_marker = watchdog_marker(strategy, effective_date)
         already_alerted = _includes_marker(comments, alert_marker)
         dispatched = False

@@ -17,7 +17,7 @@ GitHub Actions의 `schedule` 이벤트가 지연되어도 외부의 `cron-job.or
 
 ## 중복 방지
 
-- 공식 알림은 `<!-- meta-strategy-notification:YYYY-MM-DD:` 표시를 확인합니다.
+- 공식 전략은 XNYS의 마지막 마감 거래일에 저장된 판정 파일을 읽어 해시를 다시 계산합니다. GitHub Actions가 게시한 당일 알림 첫 줄의 거래일과 해시가 일치하고 상태가 `VALIDATED` 또는 `NO_NEW_SESSION`일 때 해당 회차를 완료로 처리합니다.
 - 대안 알림은 `<!-- alternative-strategy-notification:YYYY-MM-DD:` 표시를 확인합니다.
 - 이미 당일 알림이 있으면 07:50 보충 실행을 생략합니다.
 - 08:20 경고는 전략별 `strategy-schedule-watchdog` 표시로 하루 한 번만 게시합니다.
