@@ -1,0 +1,1 @@
+{"decision_session":"2026-12-07","details":{"composite_input_hash":"635d9f4fd1274c339f4c7692a16dc65d36a6b6a050ebe8b050f7d6b394c81c08"},"generated_at_utc":"2026-12-08T08:06:28.885612+00:00","message":"같은 완료 거래일의 대안 shadow 원자료와 계산 버전이 변경되지 않았습니다.","run_slot":"retry-0807-kst","schema_version":"1.0","status":"NO_NEW_SESSION"}
