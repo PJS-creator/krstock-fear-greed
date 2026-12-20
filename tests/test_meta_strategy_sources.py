@@ -44,3 +44,41 @@ def test_current_fred_values_win_when_splicing_archive():
     merged = merge_series(historical, current)
 
     assert [point.value for point in merged] == [3.1, 3.25]
+
+
+def test_official_fallback_preserves_bytes_and_rejects_wrong_vintage_or_window():
+    from datetime import date, datetime, timezone
+    from portfolio.meta_strategy_sources import OfficialMetaStrategySourceClient, MetaStrategyError, RawSource
+
+    now = datetime.now(timezone.utc)
+    label = "WALCL_" + now.strftime("%Y%m%d")
+    client = OfficialMetaStrategySourceClient(tiingo_token=str(1))
+    requests = []
+
+    def read(url, **kwargs):
+        requests.append(url)
+        if "alfred.stlouisfed.org" not in url:
+            raise MetaStrategyError("unavailable")
+        return RawSource("", url, data, now)
+
+    client._read = read
+
+    def load():
+        return client.fetch_fred_group(
+            series_ids=("WALCL",), source_name="fred_liquidity",
+            start_date=date(2025, 7, 1), end_date=date(2025, 7, 27),
+        )
+
+    data = f"observation_date,{label}\n2025-07-23,1234\n".encode()
+    parsed, raw = load()
+    assert parsed["WALCL"][0].value == 1234
+    assert raw[0].content == data and len(requests) == 2
+    assert raw[0].url.endswith("vintage_date=" + now.date().isoformat())
+    for header, row in [(label+"0", "2025-07-23,1"), (label, "2025-07-28,1"),
+                        (label, "2025-07-23,NaN"), (label, "2025-07-23,1\n2025-07-23,2")]:
+        data = f"observation_date,{header}\n{row}\n".encode()
+        try:
+            load()
+        except MetaStrategyError:
+            continue
+        raise AssertionError("invalid alternative accepted")
