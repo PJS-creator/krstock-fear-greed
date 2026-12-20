@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 import hashlib
 import io
+import re
 import json
 import time
 from typing import Callable, Mapping
@@ -15,6 +16,7 @@ from portfolio.meta_strategy import DatedValue, MetaStrategyError
 
 
 TIINGO_DAILY_URL = "https://api.tiingo.com/tiingo/daily/{symbol}/prices"
+ALFRED_GRAPH_URL = "https://alfred.stlouisfed.org/graph/alfredgraph.csv"
 FRED_GRAPH_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv"
 HY_OAS_ARCHIVE_URL = (
     "https://web.archive.org/web/20251104204105id_/"
@@ -220,15 +222,43 @@ class OfficialMetaStrategySourceClient:
                     "coed": end_date.isoformat(),
                 }
             )
-            source = self._read(f"{FRED_GRAPH_URL}?{query}")
-            named = RawSource(
-                name=f"{source_name}_{series_id.lower()}",
-                url=source.url,
-                content=source.content,
-                fetched_at=source.fetched_at,
-            )
-            parsed = parse_fred_series_csv(named.content)
-            return series_id, list(parsed.get(series_id) or []), named
+            vintage = datetime.now(timezone.utc).date()
+            if end_date > vintage or start_date > end_date:
+                raise MetaStrategyError("FRED observation window is invalid")
+            # ALFRED is the St. Louis Fed's vintage archive. Read only this
+            # UTC vintage; raw bytes and acquisition time stay in the audit.
+            for archive in (False, True):
+                label = series_id + (vintage.strftime("_%Y%m%d") if archive else "")
+                url = (f"{ALFRED_GRAPH_URL}?{query}&vintage_date={vintage.isoformat()}"
+                       if archive else f"{FRED_GRAPH_URL}?{query}")
+                try:
+                    source = self._read(url, attempts=2 if archive else 1)
+                    if archive and source.fetched_at.date() != vintage:
+                        raise MetaStrategyError("ALFRED vintage changed")
+                    lines = source.content.decode("utf-8-sig").splitlines()
+                    if not lines or lines[0] not in ("observation_date," + label, "DATE," + label):
+                        raise MetaStrategyError("Unexpected source identity")
+                    prior = None
+                    for row in lines[1:]:
+                        if not re.fullmatch(r"\d{4}-\d\d-\d\d,(?:-?\d+(?:\.\d+)?|\.)?", row):
+                            raise MetaStrategyError("Invalid observation")
+                        day = date.fromisoformat(row[:10])
+                        if not start_date <= day <= end_date or (prior and day <= prior):
+                            raise MetaStrategyError("Invalid observation date")
+                        prior = day
+                    points = parse_fred_series_csv(source.content).get(label, [])
+                    if not points:
+                        raise MetaStrategyError("Empty observations")
+                except (MetaStrategyError, ValueError, UnicodeError) as exc:
+                    if archive:
+                        raise MetaStrategyError(f"Official FRED and ALFRED unavailable: {series_id}") from exc
+                    continue
+                named = RawSource(
+                    name=f"{source_name}_{series_id.lower()}",
+                    url=source.url, content=source.content, fetched_at=source.fetched_at,
+                )
+                return series_id, list(points), named
+            raise MetaStrategyError("Official series unavailable")
 
         parsed_group: dict[str, list[DatedValue]] = {}
         raw_sources: list[RawSource] = []
@@ -308,6 +338,8 @@ class OfficialMetaStrategySourceClient:
             "liquidity_provider": "FRED",
             "hy_oas_source": hy_source,
             "source_hashes": {source.name: source.sha256 for source in raw_sources},
+            "alfred_vintages": {s.name: s.fetched_at.date().isoformat() for s in fred_sources
+                                if s.url.startswith(ALFRED_GRAPH_URL + "?")},
             "source_fetched_at_utc": {
                 source.name: source.fetched_at.isoformat() for source in raw_sources
             },
