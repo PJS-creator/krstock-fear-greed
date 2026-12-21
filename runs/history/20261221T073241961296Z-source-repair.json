@@ -1,0 +1,1 @@
+{"decision_session":"2026-12-18","details":{"error_type":"MetaStrategyError"},"generated_at_utc":"2026-12-21T07:32:41.961296+00:00","message":"Official FRED and ALFRED unavailable: WALCL","run_slot":"source-repair","schema_version":"1.0","status":"SOURCE_FAILED"}
