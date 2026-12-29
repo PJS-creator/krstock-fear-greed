@@ -26,6 +26,7 @@ jobs:
   update-signal:
     name: Build alternative N1/A1/V4 shadow signal
     runs-on: ubuntu-latest
+    timeout-minutes: 12
 
     steps:
       - name: Checkout application source
@@ -93,6 +94,10 @@ jobs:
             --audit-dir alternative-strategy-audit \
             --run-slot "${{ steps.slot.outputs.value }}"
           result=$?
+          if [ "$result" -eq 0 ]; then
+            python source/scripts/verify_decision.py alternative-strategy-data alternative
+            result=$?
+          fi
           echo "exit_code=$result" >> "$GITHUB_OUTPUT"
           exit 0
 
@@ -108,6 +113,11 @@ jobs:
             git -C alternative-strategy-data commit -m "Update alternative shadow v3.0 signal"
             git -C alternative-strategy-data push origin HEAD:alternative-strategy-data
           fi
+
+      - name: Verify remote decision and evidence
+        run: |
+          git -C alternative-strategy-data fetch origin alternative-strategy-data
+          git -C alternative-strategy-data diff --exit-code --quiet HEAD FETCH_HEAD -- signals/ normalized/ state/ verified-evidence/
 
       - name: Upload separate raw-source audit artifact
         if: always()
@@ -143,7 +153,6 @@ jobs:
 
       - name: Publish separate GitHub notification
         if: always() && steps.notification.outputs.publish == 'true'
-        continue-on-error: true
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -158,6 +167,8 @@ jobs:
               --repo "${{ github.repository }}" \
               --body-file alternative-strategy-notification.md
           fi
+          gh api "repos/${{ github.repository }}/issues/130/comments" --paginate --jq '.[].body' > verified-comments.txt
+          grep -Fq -- "$marker" verified-comments.txt
 
       - name: Fail workflow after preserving diagnostics
         if: steps.update.outputs.exit_code != '0'
