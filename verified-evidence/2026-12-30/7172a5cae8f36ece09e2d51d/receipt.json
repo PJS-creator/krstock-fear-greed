@@ -1,0 +1,11 @@
+{
+  "digests": {
+    "normalized/latest_inputs.json": "5cb8b5df5cef98d5181e4a658c469286b8cac82468be34587b79810d8228537b",
+    "signals/history/2026-12-30.json": "68865d50f8eeed2cd70c02ef97baa858344d7889e615976caedd40f20e811ddd",
+    "signals/latest_validated.json": "68865d50f8eeed2cd70c02ef97baa858344d7889e615976caedd40f20e811ddd",
+    "signals/latest_validated.md": "fe82a1537cfc54305ad02cef90153a434a0fc0ebeeab620f337cd2f6d800c116",
+    "state/latest_state.json": "395a282a83a890c3bcc391fc576f0786232989dfe8c3d5187949355914cfc91c"
+  },
+  "family": "meta",
+  "session": "2026-12-30"
+}
